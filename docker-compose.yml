@@ -1,0 +1,52 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: medical_research_db
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: medical_research
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - medical_research_network
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: medical_research_api
+    ports:
+      - "8000:8000"
+    environment:
+      MONGODB_URL: mongodb://mongodb:27017
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY}
+    depends_on:
+      - mongodb
+    networks:
+      - medical_research_network
+    volumes:
+      - ./backend:/app
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: medical_research_ui
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    networks:
+      - medical_research_network
+    environment:
+      VITE_API_URL: http://backend:8000
+
+volumes:
+  mongodb_data:
+
+networks:
+  medical_research_network:
+    driver: bridge
