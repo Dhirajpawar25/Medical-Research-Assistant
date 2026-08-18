@@ -50,7 +50,7 @@ class MongoDBManager:
     async def connect(self):
         """Connect to MongoDB."""
         try:
-            self.client = motor.motor_asyncio.AsyncClient(settings.MONGODB_URL)
+            self.client = motor.motor_asyncio.AsyncIOMotorClient(settings.MONGODB_URL)
             self.db = self.client[settings.MONGODB_DB_NAME]
             
             # Initialize collections
@@ -113,7 +113,7 @@ async def get_mongodb_client() -> Any:
     
     if _mongodb_client is None:
         try:
-            _mongodb_client = motor.motor_asyncio.AsyncClient(settings.MONGODB_URL)
+            _mongodb_client = motor.motor_asyncio.AsyncIOMotorClient(settings.MONGODB_URL)
             # Verify connection with a ping
             await _mongodb_client.admin.command('ping')
             logger.info(f"✅ MongoDB client initialized: {settings.MONGODB_URL}")
