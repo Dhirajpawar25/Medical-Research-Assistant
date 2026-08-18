@@ -7,6 +7,7 @@ import logging
 import time
 from typing import List, Dict, Optional
 from datetime import datetime
+import json
 import xml.etree.ElementTree as ET
 
 import requests
@@ -90,40 +91,69 @@ class PubMedRetriever:
         """
         results = max_results or self.max_results
         
+        logger.info(f"🔍 Searching PubMed for: '{query}'")
+        logger.info(f"📧 Using email: {Entrez.email}")
+        logger.info(f"🔑 API key configured: {bool(Entrez.api_key)}")
+        
         try:
-            logger.info(f"🔍 Searching PubMed for: '{query}'")
-            
             # Search with retry logic
             for attempt in range(self.retries):
                 try:
+                    logger.info(f"Attempt {attempt + 1}/{self.retries} - Calling Entrez.esearch...")
+                    
                     handle = Entrez.esearch(
                         db="pubmed",
                         term=query,
                         retmax=results,
-                        sort="relevance",  # Sort by relevance
-                        rettype="json"
+                        sort="relevance"  # Sort by relevance
                     )
-                    records = handle.read().decode('utf-8')
+                    
+                    raw_response = handle.read()
                     handle.close()
-                    
-                    # Parse JSON response
-                    import json
-                    data = json.loads(records)
-                    pmids = data.get('esearchresult', {}).get('idlist', [])
-                    
+
+                    if isinstance(raw_response, bytes):
+                        raw_response = raw_response.decode("utf-8", errors="ignore")
+
+                    pmids = self._parse_search_response(raw_response)
+                    logger.info(f"NCBI response parsed, found {len(pmids)} IDs")
                     logger.info(f"✅ Found {len(pmids)} articles")
                     return pmids
                     
                 except Exception as e:
                     if attempt < self.retries - 1:
                         wait_time = 2 ** attempt  # Exponential backoff
-                        logger.warning(f"Retry {attempt + 1}/{self.retries} after {wait_time}s. Error: {e}")
+                        logger.warning(f"Retry {attempt + 1}/{self.retries} after {wait_time}s. Error: {str(e)}")
                         time.sleep(wait_time)
                     else:
                         raise
         
         except Exception as e:
-            logger.error(f"❌ PubMed search failed: {e}")
+            logger.error(f"❌ PubMed search failed after {self.retries} attempts: {str(e)}", exc_info=True)
+            return []
+
+    def _parse_search_response(self, raw_response: str) -> List[str]:
+        """Parse PubMed search results from JSON or XML payloads."""
+        if not raw_response:
+            return []
+
+        payload = raw_response.strip()
+
+        try:
+            if payload.startswith("{"):
+                data = json.loads(payload)
+                return data.get("esearchresult", {}).get("idlist", []) or data.get("IdList", [])
+        except Exception:
+            pass
+
+        try:
+            root = ET.fromstring(payload)
+            id_list = []
+            for id_element in root.findall(".//Id"):
+                if id_element.text:
+                    id_list.append(id_element.text.strip())
+            return id_list
+        except Exception:
+            logger.warning("⚠️  Could not parse PubMed search response")
             return []
     
     def fetch_details(self, pmids: List[str]) -> List[PubMedArticle]:

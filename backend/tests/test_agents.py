@@ -155,8 +155,8 @@ class TestLangGraphWorkflow:
     
     @pytest.mark.asyncio
     @patch('app.tools.pubmed_retriever.PubMedRetriever.retrieve')
-    @patch('app.agents.graph.OllamaLLM')
-    async def test_workflow_execution(self, mock_llm, mock_retrieve):
+    @patch('app.agents.graph.generate_text')
+    async def test_workflow_execution(self, mock_generate_text, mock_retrieve):
         """Full workflow should execute successfully."""
         # Mock PubMed retrieval
         mock_article = PubMedArticle(
@@ -170,10 +170,8 @@ class TestLangGraphWorkflow:
         )
         mock_retrieve.return_value = [mock_article]
         
-        # Mock Ollama LLM
-        mock_llm_instance = Mock()
-        mock_llm_instance.invoke.return_value = "## Executive Summary\nTest report"
-        mock_llm.return_value = mock_llm_instance
+        # Mock hosted LLM generation
+        mock_generate_text.return_value = "## Executive Summary\nTest report"
         
         # Execute workflow
         result = await execute_research_workflow("diabetes treatment")
@@ -231,7 +229,8 @@ class TestIntegration:
         
         assert response.status_code == 200
         config = response.json()
-        assert "ollama_model" in config
+        assert "llm_model" in config
+        assert "llm_provider" in config
         assert "langsmith_enabled" in config
 
 

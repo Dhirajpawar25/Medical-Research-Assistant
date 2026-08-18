@@ -1,35 +1,48 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Sidebar from './components/Sidebar';
 import SearchBar from './components/SearchBar';
 import ReasoningEngine from './components/ReasoningEngine';
 import EvidenceLibrary from './components/EvidenceLibrary';
 import './index.css';
 
+const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+
 /**
  * Medical Research Assistant
  * Split-pane layout with Reasoning Engine (main) and Evidence Library (sidebar)
+ * Supports conversation history for follow-up questions
  */
 function App() {
-  const [query, setQuery] = useState('');
-  const [report, setReport] = useState('');
-  const [sources, setSources] = useState([]);
+  const [sessionId, setSessionId] = useState('');
+  const [conversationHistory, setConversationHistory] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [reasoning_trace, setReasoningTrace] = useState([]);
+
+  // Initialize session on component mount
+  useEffect(() => {
+    // Generate unique session ID
+    const newSessionId = `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    setSessionId(newSessionId);
+    console.log('📌 New session created:', newSessionId);
+  }, []);
 
   const handleSearch = async (searchQuery) => {
-    setQuery(searchQuery);
     setLoading(true);
     setError('');
-    setReport('');
-    setSources([]);
 
     try {
+      // Build request with session context
+      const requestBody = {
+        query: searchQuery,
+        session_id: sessionId,
+        conversation_history: conversationHistory,
+      };
+
       // Connect to backend API
-      const response = await fetch('http://localhost:8000/api/chat', {
+      const response = await fetch(`${API_BASE_URL}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: searchQuery }),
+        body: JSON.stringify(requestBody),
       });
 
       if (!response.ok) {
@@ -37,14 +50,26 @@ function App() {
       }
 
       const data = await response.json();
-      setReport(data.final_report);
-      setSources(data.sources || []);
-      setReasoningTrace(data.reasoning_trace || []);
-    } catch (error) {
-      console.error('Search failed:', error);
-      setError(error.message || 'Failed to fetch research. Make sure the backend is running.');
-      setReport('');
-      setSources([]);
+
+      // Update conversation history
+      setConversationHistory([
+        ...conversationHistory,
+        {
+          role: 'user',
+          content: searchQuery,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          role: 'assistant',
+          content: data.final_report,
+          sources: data.sources,
+          reasoning_trace: data.reasoning_trace,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } catch (err) {
+      console.error('Search failed:', err);
+      setError(err.message || 'Failed to fetch research. Make sure the backend is running.');
     } finally {
       setLoading(false);
     }
@@ -60,7 +85,7 @@ function App() {
         {/* Header */}
         <div className="bg-white shadow-sm border-b border-gray-200 p-6">
           <h1 className="text-3xl font-bold text-gray-900 mb-1">🏥 Medical Research Assistant</h1>
-          <p className="text-gray-600 text-sm">Agentic RAG powered by LangGraph + Ollama + PubMed</p>
+          <p className="text-gray-600 text-sm">Agentic RAG powered by LangGraph + hosted LLM + PubMed</p>
         </div>
 
         {/* Search Bar */}
@@ -78,16 +103,17 @@ function App() {
           {/* Main Reasoning Engine Area */}
           <div className="flex-1 flex flex-col border-r border-gray-200 overflow-hidden">
             <ReasoningEngine
-              query={query}
-              report={report}
+              conversationHistory={conversationHistory}
               loading={loading}
-              reasoning_trace={reasoning_trace}
             />
           </div>
 
           {/* Right Sidebar: Evidence Library */}
           <div className="w-96 bg-gray-50 border-l border-gray-200 overflow-hidden flex flex-col">
-            <EvidenceLibrary sources={sources} loading={loading} />
+            <EvidenceLibrary
+              conversationHistory={conversationHistory}
+              loading={loading}
+            />
           </div>
         </div>
       </div>

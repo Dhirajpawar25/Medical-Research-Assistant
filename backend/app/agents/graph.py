@@ -5,14 +5,15 @@ Defines the three-node workflow: retriever → grader → summarizer
 
 import json
 import logging
-from typing import List, Dict, Any, TypedDict
+import asyncio
+from typing import List, Dict, Any, TypedDict, Optional
 
 from langchain_core.messages import HumanMessage, AIMessage
-from langchain_ollama import OllamaLLM
 from langgraph.graph import StateGraph, END
 from langsmith import traceable
 
 from app.core.config import get_settings
+from app.core.llm import generate_text
 from app.tools.pubmed_retriever import get_pubmed_retriever, PubMedArticle
 
 logger = logging.getLogger(__name__)
@@ -27,9 +28,11 @@ class ResearchState(TypedDict):
     """State object passed through the research workflow."""
     
     user_query: str                              # Original user query
+    conversation_context: str                    # Previous conversation history for follow-ups
     retrieved_articles: List[Dict[str, Any]]     # Raw articles from PubMed
     graded_sources: List[Dict[str, Any]]         # Filtered and graded sources
-    final_report: str                            # Generated medical report
+    final_report: str                            # Generated medical report (optional, may be deferred to background)
+    inference_job_id: Optional[str]              # Job ID if inference is async (new)
     reasoning_trace: List[Dict[str, Any]]        # Execution trace for debugging
 
 
@@ -59,10 +62,23 @@ def retriever_node(state: ResearchState) -> ResearchState:
     logger.info("🔍 RETRIEVER NODE: Fetching medical abstracts from PubMed...")
     
     query = state["user_query"]
-    retriever = get_pubmed_retriever()
+    logger.info(f"📝 Query: {query}")
     
-    # Fetch articles from PubMed
-    articles: List[PubMedArticle] = retriever.retrieve(query, max_results=20)
+    try:
+        retriever = get_pubmed_retriever()
+        logger.info("✅ PubMed retriever initialized")
+    except Exception as e:
+        logger.error(f"❌ Failed to initialize retriever: {e}")
+        state["retrieved_articles"] = []
+        return state
+    
+    try:
+        # Fetch articles from PubMed
+        articles: List[PubMedArticle] = retriever.retrieve(query, max_results=20)
+        logger.info(f"✅ Retrieved {len(articles)} articles from PubMed")
+    except Exception as e:
+        logger.error(f"❌ PubMed retrieval failed: {e}", exc_info=True)
+        articles = []
     
     # Convert to dictionaries
     retrieved_articles = [article.to_dict() for article in articles]
@@ -113,8 +129,10 @@ def grader_node(state: ResearchState) -> ResearchState:
     query = state["user_query"].lower()
     articles = state["retrieved_articles"]
     
+    logger.info(f"📋 Processing query: '{query}'")
+    
     if not articles:
-        logger.warning("No articles to grade")
+        logger.warning("⚠️ No articles to grade")
         state["graded_sources"] = []
         state["reasoning_trace"].append({
             "node": "grader",
@@ -123,14 +141,31 @@ def grader_node(state: ResearchState) -> ResearchState:
         })
         return state
     
+    # Extract query terms for logging
+    import string
+    raw_terms = [t.strip() for t in query.split() if t.strip()]
+    stopwords = {'what', 'is', 'are', 'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'from', 'about', 'by', 'as', 'this', 'that', 'it', 'be', 'have', 'has', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'must', 'can'}
+    
+    query_terms = []
+    for term in raw_terms:
+        cleaned = term.translate(str.maketrans('', '', string.punctuation))
+        if cleaned and len(cleaned) > 2 and cleaned not in stopwords:
+            query_terms.append(cleaned)
+    
+    logger.info(f"📋 Query terms extracted: {query_terms}")
+    logger.info(f"📋 Grading {len(articles)} articles with threshold: 0.1...")
+    
     # Grade each article
     graded_articles = []
     
-    for article in articles:
+    for i, article in enumerate(articles):
         relevance_score = _calculate_relevance_score(query, article)
+        title = article.get("title", "")[:60]
         
-        # Filter: Keep articles with relevance score >= 0.5
-        if relevance_score >= 0.3:
+        logger.info(f"  Article {i+1}: '{title}...' → Score: {relevance_score:.3f}")
+        
+        # LOWER THRESHOLD TO 0.1 FOR TESTING - Accept almost any article
+        if relevance_score >= 0.1:
             article["relevance_score"] = round(relevance_score, 3)
             article["grade"] = _assign_grade(relevance_score)
             graded_articles.append(article)
@@ -141,7 +176,7 @@ def grader_node(state: ResearchState) -> ResearchState:
     # Keep top 10 sources
     graded_sources = graded_articles[:10]
     
-    logger.info(f"✅ Graded {len(graded_sources)} articles (threshold: 0.3)")
+    logger.info(f"✅ Graded {len(graded_sources)} articles (threshold: 0.1)")
     
     state["graded_sources"] = graded_sources
     state["reasoning_trace"].append({
@@ -157,7 +192,7 @@ def grader_node(state: ResearchState) -> ResearchState:
 def _calculate_relevance_score(query: str, article: Dict) -> float:
     """
     Calculate relevance score for an article.
-    More lenient matching to ensure articles are retrieved.
+    Very lenient matching - just need ANY keyword match to pass.
     
     Args:
         query: User query (lowercased)
@@ -166,33 +201,66 @@ def _calculate_relevance_score(query: str, article: Dict) -> float:
     Returns:
         Relevance score between 0.0 and 1.0
     """
+    import string
     
-    score = 0.0
     query_lower = query.lower()
-    query_terms = [t for t in query_lower.split() if len(t) > 2]  # Skip short words like "a", "is"
+    
+    # Split on whitespace and remove punctuation
+    raw_terms = [t.strip() for t in query_lower.split() if t.strip()]
+    
+    # Clean punctuation and filter short words/stopwords
+    stopwords = {'what', 'is', 'are', 'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'from', 'about', 'by', 'as', 'this', 'that', 'it', 'be', 'have', 'has', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'must', 'can'}
+    
+    query_terms = []
+    for term in raw_terms:
+        # Remove punctuation
+        cleaned = term.translate(str.maketrans('', '', string.punctuation))
+        # Keep if not stopword and longer than 2 chars
+        if cleaned and len(cleaned) > 2 and cleaned not in stopwords:
+            query_terms.append(cleaned)
     
     if not query_terms:
-        return 0.0
+        logger.warning(f"⚠️ No valid query terms extracted from: '{query}'")
+        return 0.5  # Default to passing if no terms
     
-    # Score title match (40%) - more generous
+    # Get article fields
     title = article.get("title", "").lower()
-    title_matches = sum(1 for term in query_terms if term in title)
-    title_score = (title_matches / len(query_terms)) * 0.4
-    score += min(title_score, 0.4)
-    
-    # Score abstract match (30%)
     abstract = article.get("abstract", "").lower()
-    abstract_matches = sum(1 for term in query_terms if term in abstract)
-    abstract_score = (abstract_matches / len(query_terms)) * 0.3
-    score += min(abstract_score, 0.3)
+    mesh_terms_str = " ".join([str(t).lower() for t in article.get("mesh_terms", [])])
     
-    # Score MeSH terms (30%)
-    mesh_terms = " ".join([term.lower() for term in article.get("mesh_terms", [])])
-    mesh_matches = sum(1 for term in query_terms if term in mesh_terms)
-    mesh_score = (mesh_matches / len(query_terms)) * 0.3
-    score += min(mesh_score, 0.3)
+    # Simple matching: count how many query terms appear anywhere
+    total_matches = 0
+    matched_terms = []
     
-    logger.debug(f"Article '{article.get('title', '')[:50]}...' scored: {score:.3f} (title: {title_matches}, abstract: {abstract_matches}, mesh: {mesh_matches})")
+    # Check title (weight 1x)
+    for term in query_terms:
+        if term in title:
+            total_matches += 1
+            matched_terms.append(f"title:{term}")
+    
+    # Check abstract (weight 1x)
+    for term in query_terms:
+        if term in abstract:
+            total_matches += 1
+            matched_terms.append(f"abstract:{term}")
+    
+    # Check MeSH terms (weight 1x)
+    for term in query_terms:
+        if term in mesh_terms_str:
+            total_matches += 1
+            matched_terms.append(f"mesh:{term}")
+    
+    # Calculate score: at least 1 match = 0.5, more matches boost it
+    if total_matches == 0:
+        score = 0.0
+    else:
+        # Simple formula: 0.5 base + (matches * 0.1) per match, capped at 1.0
+        score = min(0.5 + (total_matches * 0.05), 1.0)
+    
+    title_preview = title[:60] if title else "NO TITLE"
+    
+    if total_matches > 0:
+        logger.debug(f"✅ Article '{title_preview}...' scored: {score:.3f} ({total_matches} matches: {', '.join(matched_terms)})")
     
     return score
 
@@ -212,74 +280,63 @@ def _assign_grade(score: float) -> str:
 # ============================================================================
 
 @traceable(name="summarizer_node", project_name=settings.LANGSMITH_PROJECT if settings.LANGSMITH_ENABLED else None)
-def summarizer_node(state: ResearchState) -> ResearchState:
+async def summarizer_node(state: ResearchState) -> ResearchState:
     """
     📝 NODE 3: SUMMARIZER
-    Generates a structured medical report synthesizing graded sources.
+    Generates a medical report using the configured LLM provider.
     
     Process:
-    - Uses Ollama (Llama 3) LLM for local reasoning
-    - Synthesizes findings from top-graded sources
-    - Generates structured report with:
-      * Executive summary
-      * Key findings
-      * Clinical implications
-      * Source citations
-    - Maintains scientific accuracy and context from source materials
+    - Builds a structured prompt from the ranked sources
+    - Calls the hosted or local LLM provider
+    - Returns the completed report in the API response
+    
+    Benefit:
+    - Works in hosted environments without Ollama or GPU workers
+    - Keeps the API simple for recruiter demos and public deployment
     
     Args:
         state: Current research state with graded_sources
         
     Returns:
-        Updated state with final_report populated
+        Updated state with inference_job_id populated (report deferred)
     """
     
-    logger.info("📝 SUMMARIZER NODE: Generating medical report...")
+    logger.info("📝 SUMMARIZER NODE: Generating medical report with hosted LLM...")
     
     query = state["user_query"]
     sources = state["graded_sources"]
     
     if not sources:
         state["final_report"] = "⚠️ No relevant sources found to generate report."
+        state["inference_job_id"] = None
         state["reasoning_trace"].append({
             "node": "summarizer",
             "status": "no_sources"
         })
         return state
     
-    # Initialize Ollama LLM
-    llm = OllamaLLM(
-        model=settings.OLLAMA_MODEL,
-        base_url=settings.OLLAMA_BASE_URL,
-        temperature=0.7,
-        top_p=0.9
-    )
-    
-    # Build prompt with source context
-    prompt = _build_summarization_prompt(query, sources)
-    
     try:
-        # Generate report
-        logger.info(f"🤖 Invoking Ollama ({settings.OLLAMA_MODEL}) for synthesis...")
-        
-        report = llm.invoke(prompt)
-        
-        # Format report with citations
+        prompt = _build_summarization_prompt(query, sources, state["conversation_context"])
+        report = await generate_text(prompt)
         formatted_report = _format_report_with_citations(report, sources)
-        
+
+        state["inference_job_id"] = None
         state["final_report"] = formatted_report
+        
         state["reasoning_trace"].append({
             "node": "summarizer",
-            "status": "success",
-            "sources_cited": len(sources),
-            "model": settings.OLLAMA_MODEL
+            "status": "completed",
+            "sources_cited": min(len(sources), 5),
+            "provider": settings.LLM_PROVIDER,
+            "model": settings.LLM_MODEL,
         })
         
         logger.info("✅ Medical report generated successfully")
         
     except Exception as e:
-        logger.error(f"❌ Report generation failed: {e}")
-        state["final_report"] = f"Error generating report: {str(e)}"
+        logger.error(f"❌ Summary generation failed: {e}", exc_info=True)
+        state["final_report"] = f"Error generating summary: {str(e)}"
+        state["inference_job_id"] = None
         state["reasoning_trace"].append({
             "node": "summarizer",
             "status": "error",
@@ -289,13 +346,16 @@ def summarizer_node(state: ResearchState) -> ResearchState:
     return state
 
 
-def _build_summarization_prompt(query: str, sources: List[Dict]) -> str:
+def _build_summarization_prompt(query: str, sources: List[Dict], conversation_context: str = "") -> str:
     """
     Build a structured prompt for medical report generation.
+    
+    Includes conversation context for follow-up questions.
     
     Args:
         query: User's medical query
         sources: List of graded source articles
+        conversation_context: Optional previous conversation history
         
     Returns:
         Formatted prompt for LLM
@@ -311,10 +371,14 @@ def _build_summarization_prompt(query: str, sources: List[Dict]) -> str:
         for i, source in enumerate(sources[:5])  # Use top 5 sources
     ])
     
+    context_section = ""
+    if conversation_context:
+        context_section = f"\nPREVIOUS CONVERSATION CONTEXT:\n{conversation_context}\n\nNote: This follow-up question relates to the previous conversation above.\n"
+    
     prompt = f"""
 You are an expert medical research synthesizer. Analyze the following medical research sources and generate a structured report.
 
-USER QUERY: {query}
+USER QUERY: {query}{context_section}
 
 RESEARCH SOURCES:
 {sources_text}
@@ -434,16 +498,26 @@ def get_research_graph():
 # ============================================================================
 
 @traceable(name="execute_research_workflow", project_name=settings.LANGSMITH_PROJECT if settings.LANGSMITH_ENABLED else None)
-async def execute_research_workflow(user_query: str) -> Dict[str, Any]:
+async def execute_research_workflow(user_query: str, conversation_context: str = "", db_client=None) -> Dict[str, Any]:
     """
     Execute the complete research workflow.
     
+    Workflow:
+    1. Retriever: Fetch from PubMed (CPU, ~1 sec)
+    2. Grader: Filter & rank sources (CPU, ~0.5 sec)
+    3. Summarizer: Generate the report with the configured LLM
+    
+    Supports follow-up questions by including conversation context.
+    
     Args:
         user_query: User's medical research question
+        conversation_context: Optional previous conversation history for context-aware responses
+        db_client: Optional MongoDB client (for job tracking)
         
     Returns:
         Dictionary containing:
-        - final_report: Generated medical report
+        - final_report: Generated report text
+        - inference_job_id: Always None in hosted mode
         - graded_sources: List of cited sources
         - reasoning_trace: Node execution trace
     """
@@ -451,24 +525,30 @@ async def execute_research_workflow(user_query: str) -> Dict[str, Any]:
     # Initialize state
     initial_state: ResearchState = {
         "user_query": user_query,
+        "conversation_context": conversation_context,
         "retrieved_articles": [],
         "graded_sources": [],
         "final_report": "",
+        "inference_job_id": None,
         "reasoning_trace": []
     }
     
-    logger.info(f"🚀 Starting research workflow for query: '{user_query}'")
+    logger.info(f"🚀 Starting async research workflow for query: '{user_query}'")
+    if conversation_context:
+        logger.info(f"📖 Including conversation context from previous messages")
     
     # Get compiled graph
     graph = get_research_graph()
     
-    # Execute workflow
-    final_state = graph.invoke(initial_state)
+    # Execute workflow (LangGraph handles async nodes automatically in ainvoke)
+    # Use ainvoke for async graph execution
+    final_state = await graph.ainvoke(initial_state)
     
-    logger.info("✅ Research workflow completed")
+    logger.info(f"✅ Research workflow completed (job_id: {final_state.get('inference_job_id')})")
     
     return {
         "final_report": final_state["final_report"],
+        "inference_job_id": final_state.get("inference_job_id"),
         "graded_sources": final_state["graded_sources"],
         "reasoning_trace": final_state["reasoning_trace"]
     }

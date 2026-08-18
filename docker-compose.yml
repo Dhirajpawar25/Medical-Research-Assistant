@@ -1,51 +1,113 @@
 version: '3.8'
 
 services:
+  # MongoDB - for job tracking and session storage
   mongodb:
     image: mongo:7.0
-    container_name: medical_research_db
+    container_name: med-assistant-mongodb
     ports:
       - "27017:27017"
     environment:
       MONGO_INITDB_DATABASE: medical_research
     volumes:
       - mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     networks:
       - medical_research_network
 
+  # Ollama - LLM inference (CPU or GPU)
+  ollama:
+    image: ollama/ollama:latest
+    container_name: med-assistant-ollama
+    ports:
+      - "11434:11434"
+    environment:
+      # Set to 0 for CPU-only, 1 for GPU (requires nvidia-docker)
+      OLLAMA_NUM_GPU: 0
+    volumes:
+      - ollama_data:/root/.ollama
+    # Uncomment for GPU support (requires nvidia-docker installed)
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - medical_research_network
+    # Pull mistral model on startup
+    command: sh -c "ollama serve & sleep 5 && ollama pull mistral && sleep infinity"
+
+  # FastAPI Backend - Research workflow + async worker
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    container_name: medical_research_api
+    container_name: med-assistant-backend
     ports:
       - "8000:8000"
     environment:
+      # Database
       MONGODB_URL: mongodb://mongodb:27017
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY}
+      MONGODB_DB_NAME: medical_research
+      
+      # Ollama (connect via service name, not localhost)
+      OLLAMA_MODEL: mistral
+      OLLAMA_BASE_URL: http://ollama:11434
+      
+      # NCBI/PubMed
+      NCBI_EMAIL: ${NCBI_EMAIL:-test@example.com}
+      NCBI_API_KEY: ${NCBI_API_KEY:-}
+      
+      # FastAPI
+      DEBUG: "false"
+      LOG_LEVEL: INFO
+      
+      # Optional: LangSmith tracing
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      
+      # Pub/Sub (optional, for cloud deployment)
+      GCP_PROJECT_ID: ""
     depends_on:
-      - mongodb
+      mongodb:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
     networks:
       - medical_research_network
     volumes:
       - ./backend:/app
 
+  # Frontend - React/Vite app
   frontend:
     build:
       context: ./frontend
-    container_name: medical_research_ui
+    container_name: med-assistant-frontend
     ports:
       - "5173:5173"
+    environment:
+      VITE_API_URL: http://backend:8000
     depends_on:
       - backend
     networks:
       - medical_research_network
-    environment:
-      VITE_API_URL: http://backend:8000
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/public:/app/public
 
 volumes:
   mongodb_data:
+  ollama_data:
 
 networks:
   medical_research_network:

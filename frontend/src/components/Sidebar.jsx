@@ -12,7 +12,7 @@ export default function Sidebar() {
       <div className="mb-8">
         <h1 className="text-2xl font-bold mb-1">🏥 ResearchBot</h1>
         <p className="text-gray-400 text-sm">Agentic RAG • Powered by LangGraph</p>
-        <p className="text-gray-500 text-xs mt-2">PubMed + Ollama (Llama 3)</p>
+        <p className="text-gray-500 text-xs mt-2">PubMed + hosted cloud LLM</p>
       </div>
 
       {/* Navigation */}
@@ -41,7 +41,7 @@ export default function Sidebar() {
           </li>
           <li className="flex items-start gap-2">
             <span className="text-green-400 font-bold mt-0.5">✓</span>
-            <span>AI synthesis via local Ollama</span>
+            <span>AI synthesis via hosted cloud LLM</span>
           </li>
           <li className="flex items-start gap-2">
             <span className="text-green-400 font-bold mt-0.5">✓</span>

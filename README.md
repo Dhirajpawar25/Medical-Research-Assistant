@@ -1,12 +1,12 @@
 # 🏥 Medical Research Assistant
 
-**Production-ready Agentic RAG prototype** powered by LangGraph, Ollama, and PubMed.
+**Production-ready Agentic RAG prototype** powered by LangGraph, a hosted cloud LLM, and PubMed.
 
 An intelligent research assistant that synthesizes medical literature using a three-stage LangGraph state machine: retrieval, relevance grading, and AI-powered summarization.
 
 **Key Features:**
 - 🔗 **Agentic RAG**: LangGraph state machine with 3 specialized nodes
-- 🧠 **Local LLM**: Ollama (Llama 2) for deterministic, cost-free reasoning
+- 🧠 **Hosted LLM**: Groq or another OpenAI-compatible provider for public deployment
 - 📚 **PubMed Integration**: Bio.Entrez for direct medical literature access
 - 🔍 **Intelligent Grading**: Semantic relevance scoring and filtering
 - 📊 **Full Observability**: LangSmith tracing for node-by-node debugging
@@ -18,16 +18,17 @@ An intelligent research assistant that synthesizes medical literature using a th
 ## 🚀 Quick Start (5 Minutes)
 
 ### Prerequisites
-- **Ollama** (https://ollama.ai/) - Download and install
 - **Python 3.11+** & **Node.js 18+**
-- **MongoDB** (optional, for session storage)
+- **MongoDB Atlas** account for storage
+- **Groq API key** or another OpenAI-compatible hosted LLM key
 
-### 1. Start Ollama
+### 1. Configure the hosted LLM
 ```bash
-# Terminal 1
-ollama pull llama2  # First time only (~3.8GB)
-ollama serve
-# Expected: "Listening on 127.0.0.1:11434"
+cd backend
+echo "LLM_PROVIDER=openai-compatible" >> .env
+echo "LLM_MODEL=llama-3.1-8b-instant" >> .env
+echo "LLM_BASE_URL=https://api.groq.com/openai/v1" >> .env
+echo "LLM_API_KEY=your_api_key_here" >> .env
 ```
 
 ### 2. Run Backend
@@ -40,6 +41,8 @@ pip install -r requirements.txt
 
 # Edit .env with your email
 echo "NCBI_EMAIL=your@email.com" >> .env
+echo "MONGODB_URL=your_mongodb_atlas_uri" >> .env
+echo "ALLOWED_ORIGINS=https://your-frontend.vercel.app" >> .env
 
 python main.py
 # Expected: "Uvicorn running on http://0.0.0.0:8000"
@@ -50,6 +53,7 @@ python main.py
 # Terminal 3
 cd frontend
 npm install
+echo "VITE_API_URL=http://localhost:8000/api" > .env
 npm run dev
 # Expected: "Local: http://localhost:5173"
 ```
@@ -59,6 +63,39 @@ Open http://localhost:5173 and search:
 ```
 "What are the latest treatments for type 2 diabetes?"
 ```
+
+---
+
+## 🌐 Hosting Setup
+
+### Recommended deployment split
+- **Frontend:** Vercel
+- **Backend:** Render
+- **Storage:** MongoDB Atlas
+- **LLM:** Groq or another hosted OpenAI-compatible API
+
+### Backend environment variables
+```env
+LLM_PROVIDER=openai-compatible
+LLM_MODEL=llama-3.1-8b-instant
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_API_KEY=your_key
+MONGODB_URL=your_mongodb_atlas_uri
+NCBI_EMAIL=your@email.com
+ALLOWED_ORIGINS=https://your-frontend.vercel.app
+```
+
+### Frontend environment variables
+```env
+VITE_API_URL=https://your-render-backend.onrender.com/api
+```
+
+### Deploy flow
+1. Create a MongoDB Atlas free cluster.
+2. Deploy the backend from [render.yaml](render.yaml).
+3. Deploy the `frontend/` directory to Vercel.
+4. Set `VITE_API_URL` on Vercel to the Render backend URL.
+5. Set `ALLOWED_ORIGINS` on Render to the Vercel frontend URL.
 
 ---
 

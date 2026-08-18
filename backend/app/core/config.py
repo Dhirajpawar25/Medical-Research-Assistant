@@ -33,9 +33,15 @@ class Settings:
     LANGSMITH_ENDPOINT: str = os.getenv("LANGSMITH_ENDPOINT", "https://api.smith.langchain.com")
     LANGSMITH_ENABLED: bool = bool(LANGSMITH_API_KEY)
     
-    # Ollama Configuration (Local LLM)
-    OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "llama2")
-    OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+    # LLM Configuration
+    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "openai-compatible")
+    LLM_MODEL: str = os.getenv("LLM_MODEL", "llama-3.1-8b-instant")
+    LLM_BASE_URL: str = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
+    LLM_API_KEY: str = os.getenv("LLM_API_KEY", os.getenv("GROQ_API_KEY", ""))
+    LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.2"))
+
+    # Optional hosted worker support
+    ENABLE_BACKGROUND_WORKER: bool = os.getenv("ENABLE_BACKGROUND_WORKER", "false").lower() == "true"
     
     # MongoDB Configuration
     MONGODB_URL: str = os.getenv("MONGODB_URL", "mongodb://localhost:27017")
@@ -46,16 +52,16 @@ class Settings:
     NCBI_API_KEY: str = os.getenv("NCBI_API_KEY", "")
     
     # API Configuration
-    API_TIMEOUT: int = 60
+    API_TIMEOUT: int = 120
     MAX_RETRY_ATTEMPTS: int = 3
     BATCH_SIZE: int = 10
     
     # CORS Configuration
+    _default_origins = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000"
     ALLOWED_ORIGINS: list = [
-        "http://localhost:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:3000",
+        origin.strip()
+        for origin in os.getenv("ALLOWED_ORIGINS", _default_origins).split(",")
+        if origin.strip()
     ]
 
 
@@ -83,6 +89,8 @@ def log_startup_info():
     """Log startup configuration information."""
     settings = get_settings()
     logger.info(f"🏥 {settings.APP_NAME} v{settings.APP_VERSION}")
-    logger.info(f"🤖 Ollama Model: {settings.OLLAMA_MODEL}")
+    logger.info(f"🤖 LLM Provider: {settings.LLM_PROVIDER}")
+    logger.info(f"🤖 LLM Model: {settings.LLM_MODEL}")
     logger.info(f"🗄️  MongoDB: {settings.MONGODB_DB_NAME}")
     logger.info(f"📚 LangSmith Enabled: {settings.LANGSMITH_ENABLED}")
+    logger.info(f"🧵 Background Worker Enabled: {settings.ENABLE_BACKGROUND_WORKER}")

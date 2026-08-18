@@ -4,9 +4,9 @@ For storing chat history and research sessions.
 """
 
 import logging
-from typing import Optional
+from typing import Optional, Any
 from datetime import datetime
-from motor.motor_asyncio import AsyncClient, AsyncDatabase, AsyncCollection
+import motor.motor_asyncio
 from pymongo import ASCENDING, DESCENDING
 from pydantic import BaseModel, Field
 
@@ -42,15 +42,15 @@ class MongoDBManager:
     """Manage MongoDB connections and operations."""
     
     def __init__(self):
-        self.client: Optional[AsyncClient] = None
-        self.db: Optional[AsyncDatabase] = None
-        self.sessions: Optional[AsyncCollection] = None
-        self.messages: Optional[AsyncCollection] = None
+        self.client: Optional[Any] = None
+        self.db: Optional[Any] = None
+        self.sessions: Optional[Any] = None
+        self.messages: Optional[Any] = None
     
     async def connect(self):
         """Connect to MongoDB."""
         try:
-            self.client = AsyncClient(settings.MONGODB_URL)
+            self.client = motor.motor_asyncio.AsyncClient(settings.MONGODB_URL)
             self.db = self.client[settings.MONGODB_DB_NAME]
             
             # Initialize collections
@@ -93,8 +93,42 @@ class MongoDBManager:
 
 # Global MongoDB manager
 _db_manager = MongoDBManager()
+_mongodb_client: Optional[Any] = None
 
 
 def get_db_manager() -> MongoDBManager:
     """Get the MongoDB manager instance."""
     return _db_manager
+
+
+async def get_mongodb_client() -> Any:
+    """
+    Get MongoDB async client instance.
+    Connects on first call, reuses connection on subsequent calls.
+    
+    Returns:
+        Motor AsyncClient for MongoDB
+    """
+    global _mongodb_client
+    
+    if _mongodb_client is None:
+        try:
+            _mongodb_client = motor.motor_asyncio.AsyncClient(settings.MONGODB_URL)
+            # Verify connection with a ping
+            await _mongodb_client.admin.command('ping')
+            logger.info(f"✅ MongoDB client initialized: {settings.MONGODB_URL}")
+        except Exception as e:
+            logger.error(f"❌ Failed to initialize MongoDB client: {e}")
+            raise
+    
+    return _mongodb_client
+
+
+def close_mongodb_client() -> None:
+    """Close MongoDB client connection."""
+    global _mongodb_client
+    
+    if _mongodb_client:
+        _mongodb_client.close()
+        _mongodb_client = None
+        logger.info("MongoDB client closed")

@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { useState, useCallback } from 'react';
 
-const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
 export function useAPI() {
   const [loading, setLoading] = useState(false);
@@ -12,7 +12,7 @@ export function useAPI() {
     setError(null);
     
     try {
-      const response = await axios.post(`${API_BASE_URL}/research`, { query });
+      const response = await axios.post(`${API_BASE_URL}/chat`, { query });
       return response.data;
     } catch (err) {
       const errorMessage = err.response?.data?.detail || err.message;
@@ -28,7 +28,7 @@ export function useAPI() {
     setError(null);
     
     try {
-      const response = await axios.post(`${API_BASE_URL}/trials`, { query });
+      const response = await axios.post(`${API_BASE_URL}/research`, { query });
       return response.data;
     } catch (err) {
       const errorMessage = err.response?.data?.detail || err.message;

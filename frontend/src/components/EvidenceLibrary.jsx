@@ -7,8 +7,17 @@ import React, { useState } from 'react';
 import { FileText, BookMarked, Star, Filter, X } from 'lucide-react';
 import SourceCard from './SourceCard';
 
-export default function EvidenceLibrary({ sources, loading }) {
+export default function EvidenceLibrary({ conversationHistory, loading }) {
   const [selectedGrade, setSelectedGrade] = useState('all');
+
+  // Get sources from the last assistant message
+  const lastAssistantMessage = conversationHistory.length > 1 
+    ? conversationHistory[conversationHistory.length - 1] 
+    : null;
+  
+  const sources = (lastAssistantMessage && lastAssistantMessage.role === 'assistant' && lastAssistantMessage.sources) 
+    ? lastAssistantMessage.sources 
+    : [];
 
   // Filter sources by grade
   const filteredSources = selectedGrade === 'all'
