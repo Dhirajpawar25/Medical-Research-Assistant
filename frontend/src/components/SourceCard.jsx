@@ -1,6 +1,7 @@
 /**
  * SourceCard Component
  * Individual source card displayed in Evidence Library
+ * Responsive: Adapts padding, text sizes, and touch targets for mobile
  */
 
 import React, { useState } from 'react';
@@ -26,20 +27,20 @@ export default function SourceCard({ source, index }) {
       {/* Card Header */}
       <div
         onClick={() => setExpanded(!expanded)}
-        className="p-3 cursor-pointer hover:bg-gray-50 transition"
+        className="p-3 sm:p-4 cursor-pointer hover:bg-gray-50 transition min-h-[48px]"
       >
-        <div className="flex items-start gap-2">
+        <div className="flex items-start gap-2 sm:gap-3">
           {/* Index Badge */}
-          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-gray-200 text-gray-700 flex items-center justify-center text-xs font-bold">
+          <div className="flex-shrink-0 w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-gray-200 text-gray-700 flex items-center justify-center text-xs sm:text-sm font-bold">
             {index}
           </div>
 
           {/* Content */}
           <div className="flex-1 min-w-0">
-            <h4 className="text-xs font-semibold text-gray-900 line-clamp-2 leading-tight">
+            <h4 className="text-xs sm:text-sm font-semibold text-gray-900 line-clamp-2 leading-tight">
               {source.title}
             </h4>
-            <p className="text-xs text-gray-600 mt-1">
+            <p className="text-xs sm:text-sm text-gray-600 mt-1">
               {source.authors && source.authors.length > 0
                 ? source.authors.slice(0, 2).join(', ')
                 : 'Unknown Authors'}
@@ -54,7 +55,7 @@ export default function SourceCard({ source, index }) {
 
           {/* Expand Arrow */}
           <ChevronDown
-            className={`w-4 h-4 text-gray-400 flex-shrink-0 transition ${expanded ? 'rotate-180' : ''}`}
+            className={`w-4 h-4 sm:w-5 sm:h-5 text-gray-400 flex-shrink-0 transition ${expanded ? 'rotate-180' : ''}`}
           />
         </div>
 
@@ -66,7 +67,7 @@ export default function SourceCard({ source, index }) {
               style={{ width: `${(source.relevance_score || 0) * 100}%` }}
             ></div>
           </div>
-          <span className="text-xs font-semibold text-gray-700 min-w-[2rem]">
+          <span className="text-xs sm:text-sm font-semibold text-gray-700 min-w-[2rem]">
             {((source.relevance_score || 0) * 100).toFixed(0)}%
           </span>
         </div>
@@ -74,17 +75,17 @@ export default function SourceCard({ source, index }) {
 
       {/* Expanded Details */}
       {expanded && (
-        <div className="border-t border-gray-200 bg-gray-50 p-3 space-y-2 text-xs">
+        <div className="border-t border-gray-200 bg-gray-50 p-3 sm:p-4 space-y-3 text-xs sm:text-sm">
           {/* Journal & Date */}
           <div>
-            <p className="text-gray-500 font-medium">Journal</p>
+            <p className="text-gray-500 font-medium text-xs sm:text-sm">Journal</p>
             <p className="text-gray-700">{source.journal}</p>
           </div>
 
           {/* Published Date */}
           {source.published_date && (
             <div>
-              <p className="text-gray-500 font-medium">Published</p>
+              <p className="text-gray-500 font-medium text-xs sm:text-sm">Published</p>
               <p className="text-gray-700">{source.published_date}</p>
             </div>
           )}
@@ -92,10 +93,10 @@ export default function SourceCard({ source, index }) {
           {/* MeSH Terms */}
           {source.mesh_terms && source.mesh_terms.length > 0 && (
             <div>
-              <p className="text-gray-500 font-medium mb-1">MeSH Terms</p>
+              <p className="text-gray-500 font-medium text-xs sm:text-sm mb-1">MeSH Terms</p>
               <div className="flex flex-wrap gap-1">
                 {source.mesh_terms.map((term, idx) => (
-                  <span key={idx} className="bg-white text-gray-700 border border-gray-300 px-2 py-0.5 rounded">
+                  <span key={idx} className="bg-white text-gray-700 border border-gray-300 px-2 py-0.5 rounded text-xs">
                     {term}
                   </span>
                 ))}
@@ -106,22 +107,23 @@ export default function SourceCard({ source, index }) {
           {/* Abstract Preview */}
           {source.abstract && (
             <div>
-              <p className="text-gray-500 font-medium mb-1">Abstract</p>
+              <p className="text-gray-500 font-medium text-xs sm:text-sm mb-1">Abstract</p>
               <p className="text-gray-700 line-clamp-3 leading-relaxed">{source.abstract}</p>
             </div>
           )}
 
           {/* Links */}
-          <div className="flex gap-2 pt-2 border-t border-gray-200">
+          <div className="flex gap-2 sm:gap-3 pt-2 border-t border-gray-200">
             {source.pmid && (
               <a
                 href={`https://pubmed.ncbi.nlm.nih.gov/${source.pmid}/`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1 text-blue-600 hover:text-blue-700 font-medium"
+                className="flex items-center gap-1 text-blue-600 hover:text-blue-700 font-medium text-xs sm:text-sm min-h-[44px] px-2 py-1"
               >
-                <ExternalLink className="w-3 h-3" />
-                PubMed
+                <ExternalLink className="w-3 h-3 sm:w-4 sm:h-4" />
+                <span className="hidden sm:inline">PubMed</span>
+                <span className="sm:hidden">PMID</span>
               </a>
             )}
             {source.url && (
@@ -129,17 +131,18 @@ export default function SourceCard({ source, index }) {
                 href={source.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1 text-blue-600 hover:text-blue-700 font-medium"
+                className="flex items-center gap-1 text-blue-600 hover:text-blue-700 font-medium text-xs sm:text-sm min-h-[44px] px-2 py-1"
               >
-                <ExternalLink className="w-3 h-3" />
-                Full Text
+                <ExternalLink className="w-3 h-3 sm:w-4 sm:h-4" />
+                <span className="hidden sm:inline">Full Text</span>
+                <span className="sm:hidden">Full</span>
               </a>
             )}
           </div>
 
           {/* Grade Explanation */}
-          <div className={`p-2 rounded ${getGradeColor(source.grade)}`}>
-            <p className="font-semibold">{source.grade || 'Not Graded'}</p>
+          <div className={`p-2 sm:p-3 rounded ${getGradeColor(source.grade)}`}>
+            <p className="font-semibold text-xs sm:text-sm">{source.grade || 'Not Graded'}</p>
           </div>
         </div>
       )}
